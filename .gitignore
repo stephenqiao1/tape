@@ -6,6 +6,11 @@ data/*
 *.csv.gz
 *.parquet
 
+# Golden files and test fixtures are committed on purpose (AGENTS.md §2) and must
+# survive the *.csv rule above -- CI clones only tracked files, so a golden file
+# swallowed here is a red build on a fresh checkout.
+!services/engine/src/test/resources/**
+
 # --- java / gradle ---
 .gradle/
 build/
