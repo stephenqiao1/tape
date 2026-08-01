@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.TreeMap;
 
 /**
@@ -370,6 +371,71 @@ public final class OrderBook {
             total += level.count;
         }
         return total;
+    }
+
+    /**
+     * A complete picture of this book: every level, every resting order, in queue order.
+     *
+     * <p>Pure and immutable -- the returned image does not change when the book does.
+     */
+    public BookImage image() {
+        return new BookImage(imageOf(bids), imageOf(asks), unmatchedReductions, nextSyntheticId);
+    }
+
+    private static List<BookImage.Level> imageOf(NavigableMap<Long, PriceLevel> book) {
+        List<BookImage.Level> levels = new ArrayList<>(book.size());
+        for (PriceLevel level : book.values()) {
+            List<BookImage.Order> orders = new ArrayList<>(level.count);
+            for (RestingOrder order = level.head; order != null; order = order.next) {
+                orders.add(new BookImage.Order(order.orderId, order.remainingShares));
+            }
+            levels.add(new BookImage.Level(level.priceTicks, orders));
+        }
+        return levels;
+    }
+
+    /**
+     * Rebuilds a book from an image.
+     *
+     * <p>The inverse of {@link #image()}: restoring an image and then imaging the result gives the
+     * same image back, and a restored book behaves identically to the one it came from -- including
+     * which synthetic ids it will hand out next.
+     *
+     * @throws BookIntegrityException if the image describes a crossed book or repeats an order id.
+     */
+    public static OrderBook restore(BookImage image) {
+        Objects.requireNonNull(image, "image");
+        OrderBook book = new OrderBook();
+        book.load(image.bids(), Side.BUY);
+        book.load(image.asks(), Side.SELL);
+        book.unmatchedReductions = image.unmatchedReductions();
+        book.nextSyntheticId = image.nextSyntheticId();
+        book.verifyUncrossed(-1L);
+        return book;
+    }
+
+    private void load(List<BookImage.Level> levels, Side side) {
+        NavigableMap<Long, PriceLevel> book = sideOf(side);
+        for (BookImage.Level imaged : levels) {
+            PriceLevel level = new PriceLevel(imaged.priceTicks());
+            book.put(imaged.priceTicks(), level);
+            for (BookImage.Order imagedOrder : imaged.orders()) {
+                RestingOrder order = new RestingOrder(imagedOrder.orderId(), imaged.priceTicks(), side);
+                order.remainingShares = imagedOrder.shares();
+                level.append(order);
+                if (imagedOrder.isPool()) {
+                    if (level.pool != null) {
+                        throw new BookIntegrityException(
+                                "two unattributed pools at " + imaged.priceTicks() + " in one image");
+                    }
+                    level.pool = order;
+                }
+                if (byOrderId.put(order.orderId, order) != null) {
+                    throw new BookIntegrityException("duplicate order id " + order.orderId + " in image");
+                }
+                restingOrderCount++;
+            }
+        }
     }
 
     /**
