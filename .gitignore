@@ -14,6 +14,9 @@ data/*
 # --- java / gradle ---
 .gradle/
 build/
+# jqwik records failing samples here so it can re-run them first next time.
+# Useful locally, meaningless to anyone else.
+.jqwik-database
 *.class
 *.jar
 # the wrapper jar is deliberately committed; CI validates its checksum
