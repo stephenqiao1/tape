@@ -22,9 +22,25 @@ repositories {
 
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+
+    // Flyway: versioned, ordered, checksummed schema. The alternative is
+    // hand-run SQL, which is how schemas drift between machines -- and a book
+    // that reconstructs differently per machine is the one thing this repo
+    // exists to prevent.
+    implementation("org.flywaydb:flyway-core")
+    implementation("org.flywaydb:flyway-database-postgresql")
+    // Compile scope, not runtime: the COPY ingest path uses PGConnection/CopyIn directly.
+    implementation("org.postgresql:postgresql")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    // Testcontainers: the migrations create hypertables, compression policies and
+    // jsonb columns. H2 has none of those, so testing against it would assert that
+    // fiction works. This runs the real TimescaleDB image the compose file uses.
+    testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.testcontainers:postgresql")
 
     // Property-based testing. Generates message sequences we would not think to
     // write by hand and shrinks a failure to a minimal case. The book core has
@@ -63,6 +79,12 @@ tasks.named<JavaCompile>("jmhCompileGeneratedClasses") {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+
+    // docker-java still negotiates Docker API 1.32 by default, and Docker 29 refuses
+    // anything below 1.40 outright ("client version 1.32 is too old"). 1.41 is the
+    // oldest version every engine we care about accepts -- Docker 20.10 and up --
+    // so it satisfies both ends. Override with -Dapi.version= if a host needs it.
+    systemProperty("api.version", providers.systemProperty("api.version").getOrElse("1.41"))
     testLogging {
         events("passed", "skipped", "failed")
         // A golden-file failure is only useful if the divergence it reports is visible
