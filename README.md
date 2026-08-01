@@ -111,6 +111,51 @@ compares the top **9** against LOBSTER's own orderbook file after each one —
 is precisely the information the message stream cannot carry. See
 [docs/data-format.md](docs/data-format.md) §10.
 
+## Seeking
+
+Scrubbing to an arbitrary point must not replay the day. A snapshot every N
+messages (default 10,000) bounds a seek to "restore the nearest snapshot, replay
+the gap".
+
+```
+seek latency, 50 random timestamps across the session
+  p50  9.78 ms
+  p99 17.29 ms
+  max 17.29 ms
+  mean 4,875 messages replayed per seek
+```
+
+```
+ingest, 400,391 messages
+  COPY      1.12 s   (358,908 rows/sec)
+  snapshots 0.50 s   (41 written, 8,204 bytes total, ~200 bytes each)
+```
+
+Measured on an Apple M4 Pro against `timescale/timescaledb-ha:pg16` in
+Testcontainers. Correctness is not sampled: `SeekServiceSmallSessionTest` seeks to
+**every** message of the golden slice and compares against a full replay, and the
+full-session test does the same at 50 random timestamps. Both compare encoded book
+images byte for byte, and the reference replay is driven from the CSVs rather than
+the database, so a store that dropped rows could not corrupt both sides alike.
+
+```sh
+cd services/engine
+./gradlew bootRun --args='--spring.profiles.active=load \
+  --tape.load.messages=../../data/raw/nasdaq/AAPL/2012-06-21/AAPL_2012-06-21_34200000_57600000_message_10.csv \
+  --tape.load.orderbook=../../data/raw/nasdaq/AAPL/2012-06-21/AAPL_2012-06-21_34200000_57600000_orderbook_10.csv \
+  --tape.load.symbol=AAPL --tape.load.date=2012-06-21'
+```
+
+Schema lives in Flyway migrations under `services/engine/src/main/resources/db`.
+Flyway Community has no `undo`, so each migration ships a hand-written counterpart
+in `db/undo` and a test proves the pair round-trips against a real database. The
+snapshot encoding is specified in
+[docs/snapshot-format.md](docs/snapshot-format.md).
+
+**Persistence tests need Docker.** They run the same TimescaleDB image as
+`infra/docker-compose.yml`; there is no H2 fallback, because hypertables and
+compression policies do not exist there.
+
 ## Web
 
 ```sh
