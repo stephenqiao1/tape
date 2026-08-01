@@ -1,0 +1,40 @@
+# --- market data (never committed; see AGENTS.md) ---
+data/*
+!data/.gitkeep
+!data/README.md
+*.csv
+*.csv.gz
+*.parquet
+
+# --- java / gradle ---
+.gradle/
+build/
+*.class
+*.jar
+# the wrapper jar is deliberately committed; CI validates its checksum
+!**/gradle/wrapper/gradle-wrapper.jar
+*.log
+hs_err_pid*
+replay_pid*
+
+# --- node ---
+node_modules/
+dist/
+dist-ssr/
+coverage/
+.vite/
+*.local
+.pnpm-store/
+
+# --- editors / os ---
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# --- env ---
+.env
+.env.*
+!.env.example

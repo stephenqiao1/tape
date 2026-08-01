@@ -1,0 +1,7 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# esbuild fetches its platform binary in a postinstall script; vite needs it.
+allowBuilds:
+  esbuild: true

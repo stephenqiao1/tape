@@ -1,0 +1,20 @@
+{
+  "name": "tape",
+  "private": true,
+  "version": "0.0.0",
+  "description": "tape — market data capture, order book reconstruction, and replay",
+  "packageManager": "pnpm@11.17.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "lint": "pnpm -r lint && prettier --check .",
+    "format": "prettier --write .",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+data/
+pnpm-lock.yaml
+
+# Java side is formatted by spotless, not prettier
+services/engine/

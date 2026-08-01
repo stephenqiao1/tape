@@ -1,0 +1,29 @@
+name: tape
+
+services:
+  timescale:
+    image: timescale/timescaledb-ha:pg16
+    container_name: tape-timescale
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tape}
+      POSTGRES_USER: ${POSTGRES_USER:-tape}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tape}
+      # Deterministic ordering and timestamps; the engine assumes UTC everywhere.
+      PGTZ: UTC
+      TZ: UTC
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - tape-pgdata:/home/postgres/pgdata/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-tape} -d ${POSTGRES_DB:-tape}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  tape-pgdata:
+    name: tape-pgdata
