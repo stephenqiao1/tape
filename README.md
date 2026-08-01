@@ -15,8 +15,9 @@ domain logic yet.
 services/engine/     Java 21 + Spring Boot 3 (Gradle Kotlin DSL)
 apps/web/            React 18 + TypeScript + Vite
 infra/               docker-compose.yml, TimescaleDB bootstrap SQL
+scripts/             data fetching and other operational scripts
 data/                downloaded market data (gitignored)
-docs/                architecture notes
+docs/                architecture notes, data format reference
 ```
 
 ## Prerequisites
@@ -25,6 +26,29 @@ docs/                architecture notes
   Gradle install is needed)
 - Node 20+ and pnpm 11 (`corepack enable` picks the version from `packageManager`)
 - Docker, for the database
+
+## Market data
+
+```sh
+./scripts/fetch-data.sh                 # LOBSTER AAPL 2012-06-21 level 10 -> data/raw/
+./scripts/fetch-data.sh --official-only # refuse the mirror fallback
+./scripts/fetch-data.sh --force         # re-download and re-verify
+```
+
+Downloads roughly 110 MB into `data/raw/nasdaq/AAPL/2012-06-21/` and verifies
+SHA-256 before anything lands there. Nothing is written if a digest does not
+match.
+
+The free sample is **no longer publicly downloadable** — LOBSTER now gates it
+behind trial registration, and their server answers `200 OK` with an HTML page for
+every path, so an unchecked download silently writes a web page. The script
+detects that and falls back to a checksum-pinned mirror; see
+[docs/data-format.md](docs/data-format.md) for the full provenance story and for
+the field-by-field format reference.
+
+The engine's tests do **not** read `data/` — they use a committed golden prefix
+under `services/engine/src/test/resources/golden/`. One extra local-only test
+parses the full file when it is present, and is skipped otherwise.
 
 ## Engine
 
