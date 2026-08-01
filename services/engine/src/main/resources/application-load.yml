@@ -1,0 +1,13 @@
+# Profile: load. Ingests one session, builds its snapshots, then the process is done.
+spring:
+  main:
+    # Nothing here serves HTTP; starting Tomcat only to load a file wastes a port.
+    web-application-type: none
+  flyway:
+    enabled: true
+tape:
+  snapshot:
+    # Messages between book snapshots. Smaller means faster seeks and more rows.
+    interval: 10000
+  load:
+    depth: 10
