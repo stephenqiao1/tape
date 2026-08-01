@@ -387,6 +387,57 @@ Listed rather than guessed at, per the task's instruction and `AGENTS.md` §5
 
 ---
 
+## 10. The window is lossy — what the message file cannot tell you
+
+This is the single most consequential property of the format, it is not stated
+anywhere in LOBSTER's documentation, and it decides what a reconstruction can
+honestly claim.
+
+The spec says only that N is "the number of events **in the requested price
+range**". The consequence: **events at prices outside the top-10 window are not in
+the message file at all.** Liquidity therefore appears at and disappears from the
+10th level with no message accounting for it.
+
+Measured across all 400,390 row-to-row transitions of the sample, comparing the
+change LOBSTER's orderbook file shows against the change the corresponding message
+implies:
+
+| Transition                                                   | Count            |
+| ------------------------------------------------------------ | ---------------- |
+| Fully explained by its message                               | 189,448 (47.32%) |
+| Unexplained change confined to the **deepest** visible level | 210,942 (52.68%) |
+| Unexplained change **strictly inside** the window            | **0** (0.00%)    |
+
+Two consequences follow, and they pull in opposite directions:
+
+- **You cannot reconstruct the top 10 from the message file.** Not with a better
+  parser, not with a better book. The information is not there. A book replayed
+  from messages alone first disagrees with the file at the top of book by row 441,
+  and disagrees on 99.2% of rows thereafter, because a level that vanished
+  invisibly stays in your book and eventually floats up into view.
+- **You can reconstruct the top 9 exactly**, for the entire day, provided the
+  window edge is re-anchored from the orderbook file after each row. Zero
+  divergences over 400,391 rows.
+
+Worked example, rows 1–13 of the sample. Message 4 adds an ask at `5859100`,
+better than anything visible, so the window slides and `5879000` drops off the
+bottom. Messages 5 and 6 push `5876500` and `5873900` off in turn. Message 11
+deletes `5859100`, a slot frees, and `5873900` returns. Message 13 deletes
+`5859200`, another slot frees — and LOBSTER brings back `5879000`, **skipping**
+`5876500`. That level was removed while out of view. No message in the file ever
+mentions price `5876500`.
+
+A further consequence for anyone starting a book mid-session: **8,381 messages
+(0.71% of cancels, 3.60% of deletes, 9.27% of executions) reduce orders that were
+resting before the file begins** and were never submitted within it. A
+reconstruction must model unattributed volume rather than reject these.
+
+The engine handles this explicitly rather than silently: pre-existing volume is
+held in a per-level pool with a synthetic negative order id, and re-anchoring is a
+separate, named operation (`OrderBook.resyncLevel`) that a caller has to ask for.
+
+---
+
 ## Provenance
 
 The free sample is **no longer publicly downloadable**. LOBSTER rebuilt their site

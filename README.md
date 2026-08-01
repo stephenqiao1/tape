@@ -2,8 +2,9 @@
 
 Market data capture, order book reconstruction, and replay.
 
-This is a scaffold: the structure, tooling, and CI are in place; the engine has no
-domain logic yet.
+The engine ingests LOBSTER message files and reconstructs the limit order book
+from them. There is no persistence, no API surface beyond `/health`, and no UI
+yet.
 
 > **Read [AGENTS.md](AGENTS.md) before changing anything.** It is the contract for
 > this repository — the purity rule for the book core, the test policy, and the
@@ -70,6 +71,45 @@ If `./gradlew` picks the wrong JDK, point it at 21 explicitly:
 ```sh
 JAVA_HOME=$(/usr/libexec/java_home -v 21) ./gradlew build   # macOS
 ```
+
+## Order book
+
+`dev.tape.engine.book` reconstructs the book from a message stream. It is pure —
+no Spring, no I/O, no logging, no clock, no randomness — per [AGENTS.md](AGENTS.md)
+§1. Two price-ordered maps, an intrusive FIFO queue per level for price-time
+priority, and a `long -> order` index so cancels and executions resolve in O(1).
+
+### Throughput
+
+```
+4,221,119 ± 373,788 messages/sec   (single-threaded)
+```
+
+A full trading day — 400,391 messages — replays in about **95 ms**.
+
+Measured with `./gradlew jmh` on an Apple M4 Pro, JDK 21.0.12, 1 fork, 5 warmup
+and 10 measured iterations. Parsing is excluded (both files are decoded once in
+setup); the timed loop is `apply` plus the snapshot re-anchoring described below,
+so it is a floor for `apply` alone rather than a ceiling. Re-run it yourself
+before trusting it on other hardware.
+
+### What can and cannot be reconstructed
+
+A level-10 LOBSTER extract is a **windowed** view, and its message file only
+carries events inside that window. Measured over the full sample:
+
+|                                                                      |                  |
+| -------------------------------------------------------------------- | ---------------- |
+| transitions where the change is fully explained by its message       | 189,448          |
+| transitions changing only the **deepest** visible level, unexplained | 210,942 (52.68%) |
+| transitions with an unexplained change **inside** the window         | **0**            |
+
+So the 10th level is not reconstructible from this feed by anyone, and the nine
+above it are reconstructible exactly. The golden test replays every message and
+compares the top **9** against LOBSTER's own orderbook file after each one —
+400,391 comparisons, zero divergences — re-anchoring only the window edge, which
+is precisely the information the message stream cannot carry. See
+[docs/data-format.md](docs/data-format.md) §10.
 
 ## Web
 
