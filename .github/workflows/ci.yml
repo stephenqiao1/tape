@@ -12,10 +12,18 @@ concurrency:
 permissions:
   contents: read
 
+# Six independent jobs, all started at once. The budget is wall clock, not machine time, so the
+# only number that matters is the slowest job -- which is `stack`, at roughly five minutes.
+#
+# The thing that would blow the budget is chaining jobs so that the engine build has to finish
+# before the stack starts. It does not: `stack` builds its own jar, and paying for that twice in
+# parallel is cheaper in wall clock than paying for it once in sequence.
+
 jobs:
   engine:
     name: engine (gradle build + test)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -44,6 +52,7 @@ jobs:
   web-lint:
     name: web (pnpm lint)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -57,6 +66,7 @@ jobs:
   web-test:
     name: web (pnpm test)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -70,6 +80,7 @@ jobs:
   web-build:
     name: web (pnpm build)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -79,3 +90,103 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+
+  e2e-typecheck:
+    name: e2e (typecheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Cheap, and it fails in seconds rather than after a five-minute stack bring-up. Anything
+      # that would break the browser tests by not compiling is caught here first.
+      - run: pnpm --filter @tape/e2e typecheck
+
+  stack:
+    name: stack (browser + load, full compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The session is 110 MB of vendor CSV. It is not in the repository -- a bulk capture is not a
+      # golden file (AGENTS.md §2) -- so it is fetched, and cached so that happens once rather than
+      # on every run. The fetch script verifies pinned SHA-256 digests, which is what makes a
+      # cached copy safe to trust.
+      - name: cache session data
+        id: session-data
+        uses: actions/cache@v4
+        with:
+          path: data/raw
+          key: lobster-aapl-2012-06-21-v1
+
+      - name: fetch session data
+        if: steps.session-data.outputs.cache-hit != 'true'
+        run: scripts/fetch-data.sh
+
+      # Chromium only. Firefox and WebKit would triple the download for a suite that asserts on a
+      # protocol and a data grid, neither of which is engine-specific.
+      - name: cache playwright browsers
+        id: playwright-browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: install chromium
+        run: pnpm --filter @tape/e2e exec playwright install --with-deps chromium
+
+      - name: bring up the stack
+        run: scripts/stack.sh up
+        env:
+          # A cold runner pulls the TimescaleDB image and then ingests 400k rows; the default is
+          # sized for a laptop that already has both.
+          READY_TIMEOUT_SECONDS: 420
+
+      - name: browser tests
+        run: pnpm --filter @tape/e2e test
+
+      # Shorter than the local soak. Ten seconds is enough to establish that twenty concurrent
+      # replays at 100x drop nothing; a two-minute soak on a shared runner measures the runner.
+      - name: load test
+        run: pnpm --filter @tape/e2e load
+        env:
+          LOAD_SECONDS: 10
+
+      - name: stack state on failure
+        if: failure()
+        run: |
+          docker compose -f infra/docker-compose.yml --profile stack ps
+          docker compose -f infra/docker-compose.yml --profile stack logs --tail 200
+
+      - name: upload playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report
+          retention-days: 7
+
+      - name: tear down
+        if: always()
+        run: scripts/stack.sh clean
