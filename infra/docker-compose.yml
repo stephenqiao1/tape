@@ -1,5 +1,15 @@
 name: tape
 
+# Two ways to run this.
+#
+#   docker compose up -d        just the database, which is what a developer running the engine
+#                               from Gradle wants
+#   scripts/stack.sh up         the whole stack: database, ingested session, engine, viewer
+#
+# The full stack sits behind the `stack` profile so the first command keeps meaning what it always
+# meant. `scripts/stack.sh` is the supported entry point for the second -- the images copy
+# pre-built artifacts, so something has to build them first, and that script is the something.
+
 services:
   timescale:
     image: timescale/timescaledb-ha:pg16
@@ -23,6 +33,95 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  # Ingests the session, builds its snapshots, scans it for alerts, then exits.
+  #
+  # A one-shot rather than something the engine does at boot. Ingest is expensive -- four hundred
+  # thousand rows and a full detector pass -- and an engine that did it on every start would turn a
+  # restart into a several-second outage and a re-scan into a surprise.
+  #
+  # Both profiles run in sequence in one container so that "the data is ready" is a single thing to
+  # wait on.
+  loader:
+    profiles: [stack]
+    image: tape-engine:local
+    build:
+      context: ../services/engine
+    container_name: tape-loader
+    restart: 'no'
+    depends_on:
+      timescale:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://timescale:5432/${POSTGRES_DB:-tape}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-tape}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-tape}
+      TAPE_SYMBOL: ${TAPE_SYMBOL:-AAPL}
+      TAPE_DATE: ${TAPE_DATE:-2012-06-21}
+      TAPE_DATA_BASENAME: ${TAPE_DATA_BASENAME:-AAPL_2012-06-21_34200000_57600000}
+    volumes:
+      # Read-only. The loader reads vendor CSVs and writes only to the database.
+      - ../data:/data:ro
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        set -e
+        DIR=/data/raw/nasdaq/$${TAPE_SYMBOL}/$${TAPE_DATE}
+        echo "loading $${TAPE_SYMBOL}@$${TAPE_DATE} from $${DIR}"
+        java $$JAVA_OPTS -jar /app/engine.jar \
+          --spring.profiles.active=load \
+          --tape.load.symbol=$${TAPE_SYMBOL} \
+          --tape.load.date=$${TAPE_DATE} \
+          --tape.load.messages=$${DIR}/$${TAPE_DATA_BASENAME}_message_10.csv \
+          --tape.load.orderbook=$${DIR}/$${TAPE_DATA_BASENAME}_orderbook_10.csv
+        echo "scanning $${TAPE_SYMBOL}@$${TAPE_DATE} for alerts"
+        java $$JAVA_OPTS -jar /app/engine.jar \
+          --spring.profiles.active=scan \
+          --spring.main.web-application-type=none \
+          --tape.scan.symbol=$${TAPE_SYMBOL} \
+          --tape.scan.date=$${TAPE_DATE}
+
+  engine:
+    profiles: [stack]
+    image: tape-engine:local
+    container_name: tape-engine
+    restart: unless-stopped
+    depends_on:
+      timescale:
+        condition: service_healthy
+      loader:
+        # Not `service_started`: a viewer that connected to a half-ingested session would show a
+        # book that is correct for whichever rows happened to have landed, which is precisely the
+        # failure mode this repository exists to prevent.
+        condition: service_completed_successfully
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://timescale:5432/${POSTGRES_DB:-tape}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-tape}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-tape}
+      # The viewer's origin, and only it. Widening this is a deliberate act -- see docs/security.md.
+      TAPE_REPLAY_ALLOWED_ORIGINS: ${TAPE_ALLOWED_ORIGINS:-http://localhost:5173}
+      # Absent unless an operator supplies them. With no key every alert still renders with its
+      # full structured evidence and a "narrative unavailable" state; see docs/ai-architecture.md.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - '${ENGINE_PORT:-8080}:8080'
+
+  # Port 5173 on purpose: it is the origin the engine allow-lists by default, so the stack works
+  # with no CORS or WebSocket-origin configuration at all. A different port means setting
+  # TAPE_ALLOWED_ORIGINS to match, and the failure if you forget is silent in exactly one place --
+  # frames stream and every control does nothing, because a WebSocket handshake is not subject to
+  # CORS and a POST is.
+  web:
+    profiles: [stack]
+    image: tape-web:local
+    build:
+      context: ../apps/web
+    container_name: tape-web
+    restart: unless-stopped
+    ports:
+      - '${WEB_PORT:-5173}:80'
 
 volumes:
   tape-pgdata:

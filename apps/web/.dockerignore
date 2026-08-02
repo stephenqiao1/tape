@@ -1,0 +1,5 @@
+# Only the bundle and the server config. node_modules alone is hundreds of megabytes that would be
+# shipped to the daemon on every build and used by nothing.
+*
+!dist
+!nginx.conf

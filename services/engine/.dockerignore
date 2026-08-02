@@ -1,0 +1,5 @@
+# The build context is this directory, and the only thing the image needs from it is the jar.
+# Everything else is source, caches and Gradle's own output -- hundreds of megabytes that would be
+# uploaded to the daemon on every build for nothing.
+*
+!build/libs/*.jar
