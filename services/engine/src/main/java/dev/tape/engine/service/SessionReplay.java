@@ -1,5 +1,6 @@
 package dev.tape.engine.service;
 
+import dev.tape.engine.book.BookDelta;
 import dev.tape.engine.book.OrderBook;
 import dev.tape.engine.model.SessionMessage;
 import dev.tape.engine.model.Side;
@@ -28,14 +29,27 @@ public final class SessionReplay {
      * message, and the edge describes that same after-state.
      */
     public static void apply(OrderBook book, SessionMessage sessionMessage) {
-        book.apply(sessionMessage.message());
+        applyAndReport(book, sessionMessage);
+    }
+
+    /**
+     * The same step, returning what the message changed.
+     *
+     * <p>Surveillance needs the delta -- how big the level was after an order joined it, whether a
+     * level was removed -- and re-deriving that from the book afterwards would be a second opinion
+     * about the same event. There is still exactly one definition of applying a message; this is
+     * the one, and {@link #apply} is it with the answer thrown away.
+     */
+    public static BookDelta applyAndReport(OrderBook book, SessionMessage sessionMessage) {
+        BookDelta delta = book.apply(sessionMessage.message());
         WindowEdge edge = sessionMessage.edge();
         if (edge == null) {
-            return;
+            return delta;
         }
         book.discardLevelsWorseThan(Side.SELL, edge.askPriceTicks());
         book.resyncLevel(Side.SELL, edge.askPriceTicks(), edge.askShares());
         book.discardLevelsWorseThan(Side.BUY, edge.bidPriceTicks());
         book.resyncLevel(Side.BUY, edge.bidPriceTicks(), edge.bidShares());
+        return delta;
     }
 }
