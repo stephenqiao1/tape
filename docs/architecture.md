@@ -34,6 +34,19 @@ The core sits in the middle and touches nothing. Impurity is pushed to the inges
 and store edges, where it is injected as a parameter or a port. See section 1 of
 [AGENTS.md](../AGENTS.md) for the rule and the package layout that enforces it.
 
+### Two formats, one seam
+
+`ingest` reads two: LOBSTER CSV and binary NASDAQ TotalView-ITCH 5.0. Both sit
+behind `MessageSource`, a **cursor** rather than an iterator — `next()` advances
+and the accessors describe the current event — so the binary path can produce a
+day of messages without allocating one. Everything downstream sees the same
+normalised events from either.
+
+Only the opening of a file is impure; the ITCH decoder itself is arithmetic over a
+`ByteBuffer` somebody else mapped, so it lives under the same purity rule as the
+book core and is driven in tests from bytes written by hand. See
+[docs/itch-format.md](itch-format.md).
+
 ### Why the core is pure
 
 - **Replay is testing.** A pure core can be driven from a committed event log and
