@@ -10,9 +10,11 @@
   "scripts": {
     "lint": "pnpm -r lint && prettier --check .",
     "format": "prettier --write .",
-    "test": "pnpm -r test",
-    "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck"
+    "test": "pnpm --filter '!@tape/e2e' -r test",
+    "build": "pnpm --filter '!@tape/e2e' -r build",
+    "typecheck": "pnpm -r typecheck",
+    "e2e": "pnpm --filter @tape/e2e test",
+    "load": "pnpm --filter @tape/e2e load"
   },
   "devDependencies": {
     "prettier": "^3.4.2"

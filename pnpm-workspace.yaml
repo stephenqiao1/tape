@@ -1,6 +1,9 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+  # Not under apps/: this is not an application, it is the suite that drives the whole stack --
+  # engine, database and viewer at once -- so it sits beside them rather than inside one of them.
+  - 'e2e'
 
 # esbuild fetches its platform binary in a postinstall script; vite needs it.
 allowBuilds:
