@@ -1,0 +1,439 @@
+/*
+ * Layout and the few colours that carry meaning. No polish yet, by instruction.
+ *
+ * The only rules here doing real work are the flash colours: AG Grid supplies the flash and its
+ * retrigger through `enableCellChangeFlash`, and `book-size-up`/`book-size-down` decide which
+ * colour it uses. Both classes are inert on their own — a level whose size has not changed
+ * carries no direction class at all, and a stale one cannot show through because the colour only
+ * applies while `ag-cell-data-changed` is present.
+ */
+
+:root {
+  --tape-bg: #0e1116;
+  --tape-panel: #161b22;
+  --tape-text: #d8dee6;
+  --tape-muted: #7d8794;
+  --tape-up: #1f9d5c;
+  --tape-down: #d0393e;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--tape-bg);
+  color: var(--tape-text);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 13px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  gap: 8px;
+  padding: 8px;
+}
+
+.transport-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 8px 12px;
+  background: var(--tape-panel);
+  border-radius: 4px;
+}
+
+.transport-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.transport-button {
+  min-width: 72px;
+  padding: 6px 12px;
+  font: inherit;
+  color: inherit;
+  background: #22303f;
+  border: 1px solid #2f3b4a;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.transport-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.speed-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.speed-select select {
+  font: inherit;
+  color: inherit;
+  background: #22303f;
+  border: 1px solid #2f3b4a;
+  border-radius: 3px;
+  padding: 5px;
+}
+
+.position-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 320px;
+}
+
+.session-clock {
+  /* Tabular figures so the milliseconds do not shift the layout as they run. */
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  min-width: 122px;
+}
+
+/* The slider and its marker overlay share a stacking context so markers line up with the track. */
+.scrubber-track {
+  position: relative;
+  flex: 1;
+  min-width: 160px;
+  display: flex;
+  align-items: center;
+}
+
+.scrubber {
+  width: 100%;
+  position: relative;
+  z-index: 1;
+  /* The track is drawn by the marker layer underneath, so the input itself stays transparent. */
+  background: transparent;
+}
+
+.alert-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.alert-marker {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  opacity: 0.85;
+}
+
+.alert-marker-info {
+  background: #4a90d9;
+}
+
+.alert-marker-warning {
+  background: #e0a92a;
+}
+
+.alert-marker-critical {
+  background: var(--tape-down);
+}
+
+.alert-marker-selected {
+  width: 4px;
+  margin-left: -2px;
+  opacity: 1;
+  box-shadow: 0 0 4px currentColor;
+}
+
+.alerts-panel {
+  grid-column: 1 / -1;
+  min-height: 0;
+}
+
+.alert-row-critical .ag-cell:nth-child(3) {
+  color: var(--tape-down);
+  font-weight: 600;
+}
+
+.alert-row-warning .ag-cell:nth-child(3) {
+  color: #e0a92a;
+}
+
+.alert-row-selected {
+  background-color: rgba(74, 144, 217, 0.18);
+}
+
+/* A missing or failed narrative reads as absence rather than as content. */
+.alert-narrative-missing {
+  color: var(--tape-muted);
+  font-style: italic;
+}
+
+/* --- the selected alert's explanation ---------------------------------------------- */
+
+.narrative-panel {
+  flex: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin-top: 6px;
+  padding-top: 6px;
+  /* Bounded: a narrative is two to four sentences, but the panel must not resize the grid above
+     it if a model ever ignores that. */
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.narrative-panel p {
+  margin: 0 0 4px;
+}
+
+.narrative-summary {
+  color: var(--tape-muted);
+  font-size: 11px;
+}
+
+.narrative-text {
+  line-height: 1.45;
+}
+
+.narrative-unavailable,
+.narrative-empty {
+  color: var(--tape-muted);
+  font-style: italic;
+}
+
+.narrative-provenance {
+  color: var(--tape-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- the cost dashboard ------------------------------------------------------------- */
+
+.cost-section {
+  grid-column: 1 / -1;
+}
+
+.cost-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cost-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 24px;
+}
+
+.cost-headline-figure {
+  display: flex;
+  flex-direction: column;
+}
+
+.cost-value {
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--tape-up);
+}
+
+.cost-label,
+.cost-note {
+  color: var(--tape-muted);
+  font-size: 11px;
+}
+
+.cost-note {
+  margin: 0;
+  max-width: 90ch;
+  line-height: 1.4;
+}
+
+.cost-comparison,
+.cost-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin: 0;
+}
+
+.cost-comparison div,
+.cost-counts div {
+  display: flex;
+  flex-direction: column;
+}
+
+.cost-comparison dt,
+.cost-counts dt {
+  color: var(--tape-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.cost-comparison dd,
+.cost-counts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  /* Shrink to its contents. Inside a flex column it would otherwise stretch to the panel width
+     and space six columns across the whole screen. */
+  align-self: flex-start;
+}
+
+.cost-table caption {
+  text-align: left;
+  color: var(--tape-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding-bottom: 4px;
+}
+
+.cost-table th,
+.cost-table td {
+  padding: 2px 14px 2px 0;
+  text-align: left;
+}
+
+.cost-table th {
+  color: var(--tape-muted);
+  font-weight: 500;
+  font-size: 11px;
+}
+
+.cost-table .cost-number {
+  text-align: right;
+}
+
+.cost-empty {
+  color: var(--tape-muted);
+}
+
+.cost-empty p {
+  margin: 0 0 4px;
+}
+
+.transport-readouts {
+  display: flex;
+  gap: 18px;
+  margin: 0;
+}
+
+.transport-readouts div {
+  display: flex;
+  flex-direction: column;
+}
+
+.transport-readouts dt {
+  color: var(--tape-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.transport-readouts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.transport-warning {
+  margin: 0;
+  color: #e0a92a;
+}
+
+.transport-note {
+  margin: 0;
+  color: var(--tape-muted);
+}
+
+.panels {
+  display: grid;
+  grid-template-columns: minmax(360px, 1fr) minmax(360px, 1fr);
+  /* Explicit lower rows: the alerts panel is a flex column with no intrinsic height, so an
+     `auto` track collapses it to its header. The cost row is `auto` because it *does* have an
+     intrinsic height -- it is a fixed handful of numbers, not a scrolling data set. */
+  grid-template-rows: minmax(0, 1fr) 280px auto;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--tape-panel);
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.panel h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tape-muted);
+}
+
+.grid-panel {
+  flex: 1;
+  min-height: 0;
+}
+
+/*
+ * Directional flash.
+ *
+ * Set through AG Grid's own variable rather than by overriding its rule, because that rule is
+ *
+ *   .ag-cell-data-changed { background-color: var(--ag-value-change-value-highlight-background-color) !important }
+ *
+ * and no plain declaration beats an `!important` however specific it is. Redefining the variable
+ * on the cell makes AG Grid's own rule paint the colour we want, which is the documented seam —
+ * and it means the flash keeps AG Grid's timing and fade for free.
+ */
+.book-size-up {
+  --ag-value-change-value-highlight-background-color: color-mix(
+    in srgb,
+    var(--tape-up) 65%,
+    transparent
+  );
+}
+
+.book-size-down {
+  --ag-value-change-value-highlight-background-color: color-mix(
+    in srgb,
+    var(--tape-down) 65%,
+    transparent
+  );
+}
+
+.book-row-bid .ag-cell:first-child {
+  color: var(--tape-up);
+}
+
+.book-row-ask .ag-cell:first-child {
+  color: var(--tape-down);
+}
+
+.tape-row-buy {
+  color: var(--tape-up);
+}
+
+.tape-row-sell {
+  color: var(--tape-down);
+}
