@@ -24,6 +24,12 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
 
+    // WebSocket: spring-websocket plus tomcat-embed-websocket. The JDK ships a WebSocket
+    // *client* (java.net.http.WebSocket, which the integration test uses) but no server, and
+    // the replay transport is a server endpoint. No broker and no STOMP -- one publisher and
+    // one subscriber per connection have nothing to route.
+    implementation("org.springframework.boot:spring-boot-starter-websocket")
+
     // Flyway: versioned, ordered, checksummed schema. The alternative is
     // hand-run SQL, which is how schemas drift between machines -- and a book
     // that reconstructs differently per machine is the one thing this repo
@@ -32,6 +38,23 @@ dependencies {
     implementation("org.flywaydb:flyway-database-postgresql")
     // Compile scope, not runtime: the COPY ingest path uses PGConnection/CopyIn directly.
     implementation("org.postgresql:postgresql")
+
+    // Actuator: the readiness probe compose and the e2e harness wait on, and the surface
+    // Micrometer publishes metrics through. Endpoints are locked down in application.yml --
+    // health and prometheus only -- because the default set exposes configuration and environment.
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+
+    // Prometheus exposition at /actuator/prometheus. Runtime-only: nothing compiles against it,
+    // the registry is discovered. Without a registry Micrometer records into a no-op and every
+    // meter reads zero, which is worse than not having them.
+    implementation("io.micrometer:micrometer-registry-prometheus")
+
+    // Traces. Micrometer's Observation API is instrumented once per call site and emits *both* a
+    // span and a timer, so ingest/seek/detect/narrate are traced and measured from one line rather
+    // than two that can disagree. The OTel bridge is what makes those spans OpenTelemetry spans;
+    // the OTLP exporter is what gets them out of the process to a collector.
+    implementation("io.micrometer:micrometer-tracing-bridge-otel")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -61,7 +84,23 @@ jmh {
     benchmarkMode = listOf("thrpt")
     timeUnit = "s"
     jmhVersion = "1.37"
+
+    // Running one benchmark, and running it under a profiler, are the two things anyone actually
+    // does from the command line. Wiring them to properties beats editing this file to answer a
+    // question -- and an edit to run a benchmark is an edit that gets committed by accident.
+    //   ./gradlew jmh -Pjmh.include=ItchParseBenchmark
+    //   ./gradlew jmh -Pjmh.include=ItchParseBenchmark -Pjmh.profilers=gc
+    providers.gradleProperty("jmh.include").orNull?.let { includes.add(it) }
+    providers.gradleProperty("jmh.profilers").orNull?.let { profilers.add(it) }
 }
+// Boot's `jar` task produces an extra `-plain.jar` alongside the executable one. Nothing consumes
+// it -- there is no other module to depend on this -- and two jars in build/libs makes
+// `COPY build/libs/*.jar` in the Dockerfile ambiguous, which fails as a copy of two files onto one
+// filename. One artifact, so the image is built from the only thing there is.
+tasks.named<Jar>("jar") {
+    enabled = false
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     // Warnings are defects. If a warning is genuinely wrong, suppress it at the

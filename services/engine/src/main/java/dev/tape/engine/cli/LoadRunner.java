@@ -5,11 +5,14 @@ import dev.tape.engine.adapter.LobsterSessionReader;
 import dev.tape.engine.book.OrderBook;
 import dev.tape.engine.model.SessionMessage;
 import dev.tape.engine.model.SessionRef;
+import dev.tape.engine.observability.TapeObservation;
 import dev.tape.engine.port.MessageStore;
 import dev.tape.engine.port.SnapshotStore;
 import dev.tape.engine.port.StoredSnapshot;
 import dev.tape.engine.service.SessionReplay;
 import dev.tape.engine.service.SnapshotBuilder;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -49,10 +52,12 @@ public class LoadRunner implements ApplicationRunner {
     private final LocalDate sessionDate;
     private final int depth;
     private final int snapshotInterval;
+    private final ObservationRegistry observations;
 
     public LoadRunner(
             MessageStore messages,
             SnapshotStore snapshots,
+            ObservationRegistry observations,
             @Value("${tape.load.messages}") Path messageCsv,
             @Value("${tape.load.orderbook}") Path orderbookCsv,
             @Value("${tape.load.symbol}") String symbol,
@@ -61,6 +66,7 @@ public class LoadRunner implements ApplicationRunner {
             @Value("${tape.snapshot.interval:10000}") int snapshotInterval) {
         this.messages = messages;
         this.snapshots = snapshots;
+        this.observations = observations;
         this.messageCsv = messageCsv;
         this.orderbookCsv = orderbookCsv;
         this.symbol = symbol;
@@ -69,8 +75,37 @@ public class LoadRunner implements ApplicationRunner {
         this.snapshotInterval = snapshotInterval;
     }
 
+    /**
+     * Ingest, as one trace.
+     *
+     * <p>Two children under one parent, because the two halves fail and slow down for different
+     * reasons: the COPY stream is bound by the database, and the snapshot pass is bound by how fast
+     * the book core replays. A single span over both would average them into a number that
+     * describes neither.
+     *
+     * <p>Started and stopped by hand rather than through {@code Observation.observe}, because that
+     * helper takes a {@code Runnable} and this method throws. The scope is what makes the two child
+     * observations attach to this one rather than becoming roots of their own.
+     */
+    // The scope is opened for its side effect -- it is what puts this observation in scope for the
+    // children -- so there is nothing to reference inside the block. Narrowest possible suppression.
+    @SuppressWarnings("try")
     @Override
     public void run(ApplicationArguments args) throws Exception {
+        Observation ingest = Observation.createNotStarted(TapeObservation.INGEST, observations)
+                .lowCardinalityKeyValue(TapeObservation.SYMBOL, symbol)
+                .start();
+        try (Observation.Scope ignored = ingest.openScope()) {
+            load();
+        } catch (Exception | Error e) {
+            ingest.error(e);
+            throw e;
+        } finally {
+            ingest.stop();
+        }
+    }
+
+    private void load() throws Exception {
         for (Path file : new Path[] {messageCsv, orderbookCsv}) {
             if (!Files.isReadable(file)) {
                 throw new IllegalArgumentException(
@@ -79,6 +114,9 @@ public class LoadRunner implements ApplicationRunner {
         }
         SessionRef session = new SessionRef(symbol, sessionDate);
 
+        Observation messageRows = Observation.createNotStarted(TapeObservation.INGEST_MESSAGES, observations)
+                .lowCardinalityKeyValue(TapeObservation.SYMBOL, symbol)
+                .start();
         long ingestNanos;
         long rows;
         try (LobsterSessionReader reader = new LobsterSessionReader(messageCsv, orderbookCsv, depth)) {
@@ -101,6 +139,11 @@ public class LoadRunner implements ApplicationRunner {
                             BookImageCodec.FORMAT_VERSION,
                             opening.restingOrderCount(),
                             BookImageCodec.encode(opening.image())));
+        } catch (Exception | Error e) {
+            messageRows.error(e);
+            throw e;
+        } finally {
+            messageRows.stop();
         }
 
         log.info(
@@ -111,7 +154,10 @@ public class LoadRunner implements ApplicationRunner {
                 perSecond(rows, ingestNanos));
 
         long snapshotStarted = System.nanoTime();
-        SnapshotBuilder.Result built = new SnapshotBuilder(messages, snapshots, snapshotInterval).build(session);
+        SnapshotBuilder.Result built = TapeObservation.observe(
+                observations, TapeObservation.INGEST_SNAPSHOTS, symbol, () -> new SnapshotBuilder(
+                                messages, snapshots, snapshotInterval)
+                        .build(session));
         long snapshotNanos = System.nanoTime() - snapshotStarted;
 
         log.info(

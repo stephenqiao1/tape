@@ -4,9 +4,11 @@ import dev.tape.engine.adapter.BookImageCodec;
 import dev.tape.engine.book.OrderBook;
 import dev.tape.engine.model.SessionMessage;
 import dev.tape.engine.model.SessionRef;
+import dev.tape.engine.observability.TapeObservation;
 import dev.tape.engine.port.MessageStore;
 import dev.tape.engine.port.SnapshotStore;
 import dev.tape.engine.port.StoredSnapshot;
+import io.micrometer.observation.ObservationRegistry;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -28,10 +30,17 @@ public final class SeekService {
 
     private final MessageStore messages;
     private final SnapshotStore snapshots;
+    private final ObservationRegistry observations;
 
+    /** Unobserved. What tests build, and what a caller with no monitoring wants. */
     public SeekService(MessageStore messages, SnapshotStore snapshots) {
+        this(messages, snapshots, ObservationRegistry.NOOP);
+    }
+
+    public SeekService(MessageStore messages, SnapshotStore snapshots, ObservationRegistry observations) {
         this.messages = messages;
         this.snapshots = snapshots;
+        this.observations = observations;
     }
 
     /** The book at a point in time, and how it was reached. */
@@ -49,6 +58,14 @@ public final class SeekService {
      *     is worth saying rather than answering with an empty book.
      */
     public Seek seekTo(String symbol, LocalDate sessionDate, long timestampNanos) {
+        // Observed here rather than in the replay source that calls it: this is where the two
+        // round trips and the forward replay happen, so this is the span whose duration means
+        // something. A scrub that feels slow is answered by this timer.
+        return TapeObservation.observe(
+                observations, TapeObservation.SEEK, symbol, () -> seek(symbol, sessionDate, timestampNanos));
+    }
+
+    private Seek seek(String symbol, LocalDate sessionDate, long timestampNanos) {
         SessionRef session = new SessionRef(symbol, sessionDate);
 
         OptionalLong target = messages.lastSeqAtOrBefore(session, timestampNanos);

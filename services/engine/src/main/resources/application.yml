@@ -8,6 +8,231 @@ server:
   port: 8080
   shutdown: graceful
 
+tape:
+  replay:
+    # The coalescing window. One aggregated frame per tick, whatever the message rate --
+    # 20 a second is below perceptible lag and above what a browser usefully redraws.
+    tick-interval: 50ms
+    # Book levels per side. A level-10 LOBSTER extract only reconstructs 9 exactly
+    # (docs/data-format.md §10), so the tenth is shown on the vendor's authority, not ours.
+    depth: 10
+    # Per-tick work budget. The book core applies this in roughly 12 ms, well inside a tick.
+    # When it binds, a replay reports `lagging` rather than blocking the tick thread.
+    max-messages-per-tick: 50000
+    # Prints per TRADES frame. Bounds the bytes a queued frame can hold; the freshest are
+    # kept and the count of the rest rides in the frame.
+    max-trades-per-frame: 500
+    # Ticks between unsolicited STATE frames. 20 is once a second at the default cadence.
+    state-interval-ticks: 20
+    # Frames buffered per connection before the client is declared behind. On overflow the
+    # queue is emptied and a resynchronising SNAPSHOT follows; it never grows.
+    queue-capacity-frames: 256
+    # Hard ceiling on concurrent replays. Each costs a scheduled task, a queue and a book.
+    max-replays: 64
+    # Threads shared by every replay's tick. 0 means one per processor.
+    tick-threads: 0
+    # Browser origins allowed to open a replay socket. Non-browser clients (websocat, the
+    # integration test) send no Origin header and are unaffected.
+    allowed-origins: http://localhost:5173
+
+  # --- surveillance -------------------------------------------------------------
+  # Every threshold the detectors compare against. The reasoning behind each default,
+  # and the false-positive modes it trades against, is in docs/detectors/<name>.md.
+  # Durations are nanoseconds because that is the unit the data arrives in.
+  #
+  # These are bound as a whole: setting some but not all of a detector's keys fails at
+  # startup rather than quietly completing itself from defaults.
+  surveillance:
+    layering:
+      # Four consecutive worse-priced orders inside a window is a deliberate shape; three
+      # is a market maker quoting.
+      min-orders: 4
+      # A ladder only deceives if it is big enough to read as depth. The sample day is full of
+      # four-order ladders of eighteen shares apiece: one algorithm, but not a false impression.
+      min-stack-shares: 300
+      placement-window-nanos: 2000000000
+      trade-window-nanos: 3000000000
+      cancel-window-nanos: 3000000000
+      # Three of four withdrawn means the ladder came down, rather than some of it ageing out.
+      min-cancelled-fraction: 0.75
+      min-trade-shares: 100
+      max-tracked-orders-per-side: 512
+      max-pending-candidates: 32
+    spoofing:
+      min-shares: 500
+      # Relative to what is already displayed at the touch, so "large" scales with the book.
+      size-multiple-of-level: 3.0
+      # Five cents in 1/10000-dollar ticks.
+      near-touch-ticks: 500
+      max-lifetime-nanos: 500000000
+      # Half-ticks: bestBid + bestAsk undivided, so 100 is a cent of mid movement.
+      min-mid-move-half-ticks: 100
+      # Cancel-replace is not spoofing. An alert is held this long and dropped if a comparable
+      # order reappears on the same side near the same price -- walking a quote up as the market
+      # rises was the largest single source of alerts before this existed.
+      replacement-window-nanos: 1000000000
+      replacement-shares-fraction: 0.5
+      replacement-ticks: 500
+      max-tracked-orders: 4096
+      max-pending-alerts: 256
+    quote-stuffing:
+      window-nanos: 100000000
+      # 50 messages in 100 ms at ONE price is ~500/s at a single point in the book.
+      min-messages: 50
+      # "Near-zero fill rate", quantified: one fill in fifty messages.
+      max-fill-ratio: 0.02
+      min-cancels: 20
+      cooldown-nanos: 1000000000
+      max-tracked-levels: 256
+      max-window-messages: 1024
+    momentum-ignition:
+      burst-window-nanos: 2000000000
+      min-burst-trades: 5
+      min-burst-shares: 2000
+      # Two cents of mid displacement.
+      min-move-half-ticks: 400
+      reversal-window-nanos: 30000000000
+      min-reversal-fraction: 0.5
+      max-tracked-trades: 4096
+    marking-the-close:
+      closing-window-nanos: 300000000000
+      # Closing volume is routinely 2-3x the session mean for structural reasons; below
+      # that this fires every day on every symbol and means nothing.
+      volume-multiple: 4.0
+      min-imbalance: 0.35
+      min-baseline-nanos: 1800000000000
+      min-closing-shares: 5000
+      bucket-nanos: 1000000000
+
+  # --- narrative ----------------------------------------------------------------
+  # The LLM layer. It explains alerts that the detectors above already produced; it does not
+  # detect anything, cannot reach the message stream, and cannot create, suppress or modify an
+  # alert. See docs/ai-architecture.md for why that split exists and how it is enforced.
+  #
+  # No credentials here. Keys come from ANTHROPIC_API_KEY / OPENAI_API_KEY (or
+  # tape.narrative.<provider>.api-key). With none set, every alert still surfaces with its full
+  # structured evidence and a "narrative unavailable" state -- which is how this repository runs
+  # by default, and a path that is tested rather than assumed.
+  narrative:
+    enabled: true
+    routing:
+      # Under 20 orders named, one detector, short span: unambiguously the cheap model.
+      simple-max-implicated-orders: 20
+      # Over 100 orders named: the frontier model on size alone.
+      complex-min-implicated-orders: 100
+      # 15 s. Above every single-rule window in tape.surveillance except momentum ignition's
+      # reversal window and the closing window -- so this selects exactly the two rules whose
+      # story takes half a minute or more to tell.
+      complex-min-span-nanos: 15000000000
+      # How far either side of an alert another alert counts as describing the same moment.
+      overlap-window-nanos: 5000000000
+    models:
+      # Prices are micros per million tokens: $1.00/MTok is 1000000. Anthropic first-party API
+      # rates as published 2026-06-24 -- check them against the vendor's page before trusting a
+      # cost dashboard built on them.
+      simple:
+        provider: anthropic
+        model-id: claude-haiku-4-5
+        input-micros-per-million-tokens: 1000000
+        output-micros-per-million-tokens: 5000000
+        max-output-tokens: 400
+        # Haiku 4.5 does not accept an effort hint. Blank means the parameter is not sent.
+        effort: ""
+      complex:
+        provider: anthropic
+        model-id: claude-opus-5
+        input-micros-per-million-tokens: 5000000
+        output-micros-per-million-tokens: 25000000
+        # Opus 5 thinks by default and max_tokens caps thinking and reply together, so this
+        # ceiling is far above the four sentences it is asked for.
+        max-output-tokens: 2000
+        effort: low
+      # Routing across vendors is a configuration change, not a code change. To send the cheap
+      # tier to OpenAI instead, replace the `simple` block above with:
+      #
+      #   provider: openai
+      #   model-id: <a model id from the vendor's list>
+      #   input-micros-per-million-tokens: <from the vendor's pricing page>
+      #   output-micros-per-million-tokens: <from the vendor's pricing page>
+      #   max-output-tokens: 400
+      #   effort: ""
+      #
+      # Deliberately not shipped filled in: this repository can cite Anthropic's prices with a
+      # date attached and cannot do the same for OpenAI's, and a plausible-looking wrong price
+      # produces a confidently wrong dashboard rather than an error.
+    prompt:
+      # Levels per side shown to the model. Enough to see where the implicated prices sat
+      # relative to the touch; deeper is input tokens spent on context the narrative never uses.
+      book-levels: 5
+      # Orders of a stack listed individually before the rest become a count. A bound.
+      max-evidence-orders: 12
+    cache:
+      # Narratives held before the coldest is evicted. A session's few hundred alerts fit with
+      # room to spare; this is a bound, not a tuning knob.
+      max-entries: 1024
+
+  # --- api limits ----------------------------------------------------------------
+  # The control endpoints are unauthenticated: a replay is addressed by an unguessable id handed
+  # out over its own socket. See docs/security.md for why that is the model and what it does not
+  # defend against. These bound what one caller can do with the id it has.
+  api:
+    rate-limit:
+      # Steady state. A viewer at rest sends nothing; a user dragging a scrubber sends a handful a
+      # second. Twenty is far above honest use and far below what it takes to occupy a thread pool.
+      permits-per-second: 20
+      # Two seconds' worth, so a drag that emits a burst is not punished for it.
+      burst: 40
+      # A bound, not a threshold. Past this the limiter stops minting buckets rather than growing:
+      # a rate limiter that the traffic it limits can turn into a memory leak is worse than none.
+      max-tracked-clients: 10000
+
+# --- observability ----------------------------------------------------------------
+# Metrics and traces. Nothing here is on by default beyond the two endpoints named: the actuator's
+# default web exposure is health only, and this widens it by exactly one.
+management:
+  endpoints:
+    web:
+      exposure:
+        # Allow-list, never "*". The default set includes /actuator/env and /actuator/configprops,
+        # which print resolved configuration -- and this process resolves API keys from the
+        # environment. Exposing them would put a credential one unauthenticated GET away.
+        include: health,prometheus
+  endpoint:
+    health:
+      # Component detail is a map of what this process depends on and whether it is reachable.
+      # Useful behind an ops network, an information leak on an open port.
+      show-details: never
+      probes:
+        # Separate liveness and readiness, so compose and the e2e harness can wait for "has a
+        # database and has migrated" rather than for "the JVM is up".
+        enabled: true
+  metrics:
+    tags:
+      # Every meter carries this, so one Prometheus can hold more than one deployment.
+      application: tape-engine
+  observations:
+    key-values:
+      application: tape-engine
+  tracing:
+    sampling:
+      # Sample everything. The traced operations are ingest, seek, detect and narrate -- four
+      # coarse operations, not a per-request firehose -- so the useful setting is "all of them"
+      # and the cost is negligible. A busy seek path is the one to revisit if this ever bites.
+      probability: 1.0
+  otlp:
+    tracing:
+      export:
+        # Off unless an operator turns it on, and specifically not "on with an empty endpoint":
+        # Boot builds the exporter from whatever endpoint it is given, and the OTel builder rejects
+        # a blank one by failing the context. An engine that will not start because nobody runs a
+        # collector is not an acceptable default.
+        #
+        # Spans are still produced and still time everything when this is false. What is off is
+        # shipping them off the box.
+        enabled: ${TAPE_OTLP_EXPORT_ENABLED:false}
+      # Only read when export is enabled, so the default is a placeholder rather than a destination.
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+
 logging:
   level:
     root: INFO

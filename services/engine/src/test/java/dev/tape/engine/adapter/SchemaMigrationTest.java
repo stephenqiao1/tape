@@ -28,6 +28,8 @@ import org.junit.jupiter.api.TestInstance;
 class SchemaMigrationTest {
 
     private static final List<String> UNDO_IN_ORDER = List.of(
+            "db/undo/U6__narrative_telemetry.sql",
+            "db/undo/U5__alert_spans.sql",
             "db/undo/U4__create_alerts.sql",
             "db/undo/U3__create_book_snapshots.sql",
             "db/undo/U2__create_messages_hypertable.sql",
@@ -53,7 +55,7 @@ class SchemaMigrationTest {
     @Test
     void appliesEveryMigrationInOrder() {
         assertThat(query("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"))
-                .containsExactly("1", "2", "3", "4");
+                .containsExactly("1", "2", "3", "4", "5", "6");
     }
 
     @Test
@@ -134,7 +136,61 @@ class SchemaMigrationTest {
                         WHERE table_schema = 'market' AND table_name = 'alerts' AND is_nullable = 'YES'
                         ORDER BY column_name
                         """))
-                .containsExactly("narrative", "narrative_cost_micros", "narrative_model");
+                .containsExactlyInAnyOrder(
+                        "narrative",
+                        "narrative_billed",
+                        "narrative_cost_micros",
+                        "narrative_detail",
+                        "narrative_evidence_hash",
+                        "narrative_input_tokens",
+                        "narrative_latency_millis",
+                        "narrative_model",
+                        "narrative_output_tokens",
+                        "narrative_provider",
+                        "narrative_status",
+                        "narrative_tier");
+    }
+
+    /**
+     * The same invariant {@code Narrative} enforces in Java, checked in the table.
+     *
+     * <p>Stated twice on purpose: a table that can only be written by one application today is a
+     * table that will be written by two eventually, and "cached narratives are not billed" is the
+     * assumption every number on the cost dashboard rests on.
+     */
+    @Test
+    void alertsRejectsACachedNarrativeMarkedAsBilled() {
+        assertThatThrownBy(
+                        () -> execute(
+                                """
+                        INSERT INTO market.alerts
+                          (symbol, session_date, seq_start, seq_end, timestamp_start_nanos, timestamp_end_nanos,
+                           detector_type, severity, summary, payload,
+                           narrative, narrative_model, narrative_provider, narrative_tier, narrative_status,
+                           narrative_input_tokens, narrative_output_tokens, narrative_cost_micros, narrative_billed)
+                        VALUES ('AAPL', DATE '2012-06-21', 9, 9, 9, 9, 'spoofing', 'high', 'a summary', '{}'::jsonb,
+                                'reused text', 'a-model', 'a-vendor', 'SIMPLE', 'CACHED', 10, 20, 5, true)
+                        """))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("alerts_narrative_billed_matches_status");
+    }
+
+    @Test
+    void alertsRejectsANarrativeWithNoTokenCountsBehindItsCost() {
+        assertThatThrownBy(
+                        () -> execute(
+                                """
+                        INSERT INTO market.alerts
+                          (symbol, session_date, seq_start, seq_end, timestamp_start_nanos, timestamp_end_nanos,
+                           detector_type, severity, summary, payload,
+                           narrative, narrative_model, narrative_provider, narrative_tier, narrative_status,
+                           narrative_cost_micros, narrative_billed)
+                        VALUES ('AAPL', DATE '2012-06-21', 10, 10, 10, 10, 'spoofing', 'high', 's', '{}'::jsonb,
+                                'text with a price nobody can check', 'a-model', 'a-vendor', 'SIMPLE', 'GENERATED',
+                                5, true)
+                        """))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("alerts_narrative_has_provenance");
     }
 
     @Test
@@ -142,16 +198,19 @@ class SchemaMigrationTest {
         execute(
                 """
                 INSERT INTO market.alerts
-                  (symbol, session_date, seq, timestamp_nanos, detector_type, severity, payload)
-                VALUES ('AAPL', DATE '2012-06-21', 1, 1, 'spoofing', 'high', '{"a":1}'::jsonb)
+                  (symbol, session_date, seq_start, seq_end, timestamp_start_nanos, timestamp_end_nanos,
+                   detector_type, severity, summary, payload)
+                VALUES ('AAPL', DATE '2012-06-21', 1, 1, 1, 1, 'spoofing', 'high', 'a summary', '{"a":1}'::jsonb)
                 """);
 
         assertThatThrownBy(
                         () -> execute(
                                 """
                         INSERT INTO market.alerts
-                          (symbol, session_date, seq, timestamp_nanos, detector_type, severity, payload, narrative)
-                        VALUES ('AAPL', DATE '2012-06-21', 2, 2, 'spoofing', 'high', '{}'::jsonb, 'because reasons')
+                          (symbol, session_date, seq_start, seq_end, timestamp_start_nanos, timestamp_end_nanos,
+                           detector_type, severity, summary, payload, narrative)
+                        VALUES ('AAPL', DATE '2012-06-21', 2, 2, 2, 2, 'spoofing', 'high', 'a summary',
+                                '{}'::jsonb, 'because reasons')
                         """))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("alerts_narrative_has_provenance");

@@ -5,6 +5,7 @@ import dev.tape.engine.adapter.PostgresSnapshotStore;
 import dev.tape.engine.port.MessageStore;
 import dev.tape.engine.port.SnapshotStore;
 import dev.tape.engine.service.SeekService;
+import io.micrometer.observation.ObservationRegistry;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -30,8 +31,8 @@ public class PersistenceConfig {
     }
 
     @Bean
-    SeekService seekService(MessageStore messages, SnapshotStore snapshots) {
-        return new SeekService(messages, snapshots);
+    SeekService seekService(MessageStore messages, SnapshotStore snapshots, ObservationRegistry observations) {
+        return new SeekService(messages, snapshots, observations);
     }
 
     @Bean
