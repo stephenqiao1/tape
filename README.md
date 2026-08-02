@@ -111,7 +111,7 @@ Needs **Docker**, **JDK 21**, **Node 20+ with pnpm**. Nothing else — the Gradl
 committed.
 
 ```sh
-git clone https://github.com/<you>/tape && cd tape
+git clone https://github.com/stephenqiao1/tape && cd tape
 pnpm install
 ./scripts/fetch-data.sh     # ~110 MB, SHA-256 verified before anything is written
 ./scripts/stack.sh up       # builds, starts 4 containers, ingests, scans for alerts
