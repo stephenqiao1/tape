@@ -6,3 +6,4 @@ pnpm-lock.yaml
 
 # Java side is formatted by spotless, not prettier
 services/engine/
+e2e/demo/output/

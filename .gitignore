@@ -46,3 +46,11 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Playwright output. Reports and traces are artefacts of a run, not sources.
+e2e/test-results/
+e2e/playwright-report/
+
+# Playwright's demo recorder writes raw webm here; the committed media in docs/media/
+# is what the README uses.
+e2e/demo/output/

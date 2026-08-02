@@ -14,7 +14,8 @@
     "build": "pnpm --filter '!@tape/e2e' -r build",
     "typecheck": "pnpm -r typecheck",
     "e2e": "pnpm --filter @tape/e2e test",
-    "load": "pnpm --filter @tape/e2e load"
+    "load": "pnpm --filter @tape/e2e load",
+    "demo": "pnpm --filter @tape/e2e demo"
   },
   "devDependencies": {
     "prettier": "^3.4.2"
